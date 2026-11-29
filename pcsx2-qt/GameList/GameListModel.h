@@ -20,6 +20,9 @@ class GameListModel final : public QAbstractTableModel
 	Q_OBJECT
 
 public:
+	static constexpr int FavoriteRole = Qt::UserRole + 1;
+	static constexpr int FavoriteIconRole = Qt::UserRole + 2;
+	static constexpr int CustomSettingsIconRole = Qt::UserRole + 3;
 	enum Column : int
 	{
 		Column_Type,
@@ -54,6 +57,7 @@ public:
 	__fi const QString& getColumnDisplayName(int column) { return m_column_display_names[column]; }
 
 	void refresh();
+	void refreshDecorations(const std::string& path);
 	void reloadThemeSpecificImages();
 
 	bool titlesLessThan(int left_row, int right_row) const;
@@ -87,19 +91,21 @@ private:
 	void loadOrGenerateCover(const GameList::Entry* ge);
 	void invalidateCoverForPath(const std::string& path);
 
-	static QString formatTimespan(const time_t timespan);
-
 	float m_cover_scale = 0.0f;
 	std::atomic<u32> m_cover_scale_counter{0};
 	bool m_show_titles_for_covers = false;
 	bool m_show_full_titles_for_covers = false;
 	bool m_prefer_english_titles = false;
+	bool m_show_favorite_icons = true;
+	bool m_show_custom_settings_icons = true;
 
 	std::array<QString, Column_Count> m_column_display_names;
 	std::array<QPixmap, static_cast<u32>(GameList::EntryType::Count)> m_type_pixmaps;
 	std::array<QPixmap, static_cast<u32>(GameList::Region::Count)> m_region_pixmaps;
 	QPixmap m_placeholder_pixmap;
 	QPixmap m_loading_pixmap;
+	QPixmap m_favorite_pixmap;
+	QPixmap m_custom_settings_pixmap;
 	qreal m_dpr;
 
 	std::array<QPixmap, static_cast<int>(GameList::CompatibilityRatingCount)> m_compatibility_pixmaps;

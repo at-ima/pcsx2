@@ -175,6 +175,9 @@
     <addaction name="actionFullscreen"/>
     <addaction name="menuWindowSize"/>
     <addaction name="separator"/>
+    <addaction name="actionShowFavoriteIcons"/>
+    <addaction name="actionShowCustomSettingsIcons"/>
+    <addaction name="separator"/>
     <addaction name="actionGridViewShowTitles"/>
     <addaction name="actionGridViewShowFullTitles"/>
     <addaction name="actionGridViewZoomIn"/>
@@ -203,6 +206,7 @@
     </widget>
     <addaction name="actionOpenDataDirectory"/>
     <addaction name="actionCoverDownloader"/>
+    <addaction name="actionControllerTester"/>
     <addaction name="actionToggleSoftwareRendering"/>
     <addaction name="separator"/>
     <addaction name="actionEditCheats"/>
@@ -801,6 +805,22 @@
     <string>Game &amp;Grid</string>
    </property>
   </action>
+  <action name="actionShowFavoriteIcons">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Show &amp;Favorite Icons</string>
+   </property>
+  </action>
+  <action name="actionShowCustomSettingsIcons">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Show Custom &amp;Settings Icons</string>
+   </property>
+  </action>
   <action name="actionGridViewShowTitles">
    <property name="checkable">
     <bool>true</bool>
@@ -1054,6 +1074,14 @@
    </property>
    <property name="text">
     <string>&amp;Cover Downloader...</string>
+   </property>
+  </action>
+  <action name="actionControllerTester">
+   <property name="icon">
+    <iconset theme="controller-line"/>
+   </property>
+   <property name="text">
+    <string>Controller &amp;Tester</string>
    </property>
   </action>
   <action name="actionShowAdvancedSettings">

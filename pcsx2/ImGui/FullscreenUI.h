@@ -20,6 +20,7 @@ namespace FullscreenUI
 	bool IsInitialized();
 	void ReloadSvgResources();
 	bool HasActiveWindow();
+	float GetBackgroundBlurScale();
 	void CheckForConfigChanges(const Pcsx2Config& old_config);
 	void OnVMStarted();
 	void OnVMDestroyed();
@@ -39,7 +40,8 @@ namespace FullscreenUI
 	void SetStandardSelectionFooterText(bool back_instead_of_cancel);
 	void LocaleChanged();
 	void GamepadLayoutChanged();
-	void PreferEnglishGameListChanged();
+	void AppearanceSettingsChanged();
+	void GameListFavoriteChanged();
 
 	void Shutdown(bool clear_state);
 	void Render();

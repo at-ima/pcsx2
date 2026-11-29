@@ -73,7 +73,7 @@ public:
 	virtual SymbolGuardian& GetSymbolGuardian() const = 0;
 	virtual SymbolImporter* GetSymbolImporter() const = 0;
 	virtual std::vector<std::unique_ptr<BiosThread>> GetThreadList() const = 0;
-	virtual std::vector<MipsStackWalk::StackFrame> StackTrace(const BiosThread& thread) = 0;
+	virtual std::vector<MipsStackWalk::StackFrame> StackTrace(const BiosThread* thread) = 0;
 	virtual std::vector<IopMod> GetModuleList() const = 0;
 
 	bool isAlive();
@@ -86,7 +86,7 @@ public:
 
 	bool evaluateExpression(const char* expression, u64& dest, std::string& error);
 	bool initExpression(const char* exp, PostfixExpression& dest, std::string& error);
-	bool parseExpression(PostfixExpression& exp, u64& dest, std::string& error);
+	bool parseExpression(const PostfixExpression& exp, u64& dest, std::string& error);
 
 	static void setPauseOnEntry(bool pauseOnEntry) { m_pause_on_entry = pauseOnEntry; };
 	static bool getPauseOnEntry() { return m_pause_on_entry; }
@@ -136,7 +136,7 @@ public:
 	SymbolGuardian& GetSymbolGuardian() const override;
 	SymbolImporter* GetSymbolImporter() const override;
 	std::vector<std::unique_ptr<BiosThread>> GetThreadList() const override;
-	std::vector<MipsStackWalk::StackFrame> StackTrace(const BiosThread& thread) override;
+	std::vector<MipsStackWalk::StackFrame> StackTrace(const BiosThread* thread) override;
 	std::vector<IopMod> GetModuleList() const override;
 
 	std::string disasm(u32 address, bool simplify) override;
@@ -182,7 +182,7 @@ public:
 	SymbolGuardian& GetSymbolGuardian() const override;
 	SymbolImporter* GetSymbolImporter() const override;
 	std::vector<std::unique_ptr<BiosThread>> GetThreadList() const override;
-	std::vector<MipsStackWalk::StackFrame> StackTrace(const BiosThread& thread) override;
+	std::vector<MipsStackWalk::StackFrame> StackTrace(const BiosThread* thread) override;
 	std::vector<IopMod> GetModuleList() const override;
 
 	std::string disasm(u32 address, bool simplify) override;

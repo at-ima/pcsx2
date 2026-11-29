@@ -1268,6 +1268,16 @@ void Host::CancelGameListRefresh()
 	QMetaObject::invokeMethod(g_main_window, "cancelGameListRefresh", Qt::BlockingQueuedConnection);
 }
 
+void Host::OnGameListFavoriteChanged(const std::string& path)
+{
+	QtHost::RunOnUIThread([path]() { g_main_window->refreshGameListFavorite(path); });
+}
+
+void Host::OnGameSettingsChanged(const std::string& path)
+{
+	QtHost::RunOnUIThread([path]() { g_main_window->refreshGameSettingsIndicators(path); });
+}
+
 void Host::RequestExitApplication(bool allow_confirm)
 {
 	QMetaObject::invokeMethod(g_main_window, "requestExit", Qt::QueuedConnection, Q_ARG(bool, allow_confirm));
@@ -1442,6 +1452,8 @@ void Host::SetDefaultUISettings(SettingsInterface& si)
 	si.SetBoolValue("UI", "DisableWindowResize", false);
 	si.SetBoolValue("UI", "PreferEnglishGameList", false);
 	si.SetStringValue("UI", "Theme", QtHost::GetDefaultThemeName());
+	si.SetBoolValue("UI", "ShowFavoriteIcons", true);
+	si.SetBoolValue("UI", "ShowCustomSettingsIcons", true);
 }
 
 void QtHost::SaveSettings()
@@ -1570,6 +1582,17 @@ bool QtHost::SaveGameSettings(SettingsInterface* sif, bool delete_if_empty)
 	INISettingsInterface* ini = static_cast<INISettingsInterface*>(sif);
 	Error error;
 
+	// clean unused sections, stops the file being bloated
+	sif->RemoveEmptySections();
+
+	if (!sif->Save(&error))
+	{
+		Host::ReportErrorAsync(
+			TRANSLATE_SV("QtHost", "Error"),
+			fmt::format(TRANSLATE_FS("QtHost", "An error occurred while saving game settings:\n{}"), error.GetDescription()));
+		return false;
+	}
+
 	// if there's no keys, just toss the whole thing out
 	if (delete_if_empty && ini->IsEmpty())
 	{
@@ -1583,20 +1606,9 @@ bool QtHost::SaveGameSettings(SettingsInterface* sif, bool delete_if_empty)
 					error.GetDescription()));
 			return false;
 		}
-
-		return true;
 	}
-
-	// clean unused sections, stops the file being bloated
-	sif->RemoveEmptySections();
-
-	if (!sif->Save(&error))
-	{
-		Host::ReportErrorAsync(
-			TRANSLATE_SV("QtHost", "Error"),
-			fmt::format(TRANSLATE_FS("QtHost", "An error occurred while saving game settings:\n{}"), error.GetDescription()));
-		return false;
-	}
+	const std::string path = SettingsWindow::getActiveGameSettingsEntryPath();
+	GameList::SetCustomSettingsForPath(path, !ini->IsEmpty());
 
 	return true;
 }
@@ -2136,7 +2148,8 @@ void QtHost::PrintCommandLineHelp(const std::string_view progname)
 	std::fprintf(stderr, "  -portable: Force enable portable mode to store data in local PCSX2 path instead of the default configuration path. Overrides '-datapath'.\n");
 	std::fprintf(stderr, "  -datapath <path>: Specify the directory to be used for all application data.\n");
 	std::fprintf(stderr, "  -elf <file>: Overrides the boot ELF with the specified filename.\n");
-	std::fprintf(stderr, "  -gameargs <string>: passes the specified quoted space-delimited string of launch arguments.\n");
+	std::fprintf(stderr, "  -gameargs <string>: Passes the specified quoted space-delimited string of launch arguments.\n");
+	std::fprintf(stderr, "  -gamecfg <file>: Overrides the game settings with the ones in the specified INI file.\n");
 	std::fprintf(stderr, "  -disc <path>: Uses the specified host DVD drive as a source.\n");
 	std::fprintf(stderr, "  -logfile <path>: Writes the application log to path instead of emulog.txt.\n");
 	std::fprintf(stderr, "  -bios: Starts the BIOS (System Menu/OSDSYS).\n");
@@ -2247,6 +2260,11 @@ bool QtHost::ParseCommandLineOptions(const QStringList& args, std::shared_ptr<VM
 			else if (CHECK_ARG_PARAM(QStringLiteral("-gameargs")))
 			{
 				EmuConfig.CurrentGameArgs = (++it)->toStdString();
+				continue;
+			}
+			else if (CHECK_ARG_PARAM(QStringLiteral("-gamecfg")))
+			{
+				AutoBoot(autoboot)->game_config = (++it)->toStdString();
 				continue;
 			}
 			else if (CHECK_ARG_PARAM(QStringLiteral("-disc")))

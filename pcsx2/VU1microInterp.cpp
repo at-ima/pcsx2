@@ -118,7 +118,7 @@ static void _vu1Exec(VURegs* VU)
 
 	VU->code = ptr[1];
 
-	u32 cyclesBeforeOp = VU1.cycle-1;
+	u64 cyclesBeforeOp = VU1.cycle-1;
 
 	_vuTestUpperStalls(VU, &uregs);
 

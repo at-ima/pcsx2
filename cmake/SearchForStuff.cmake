@@ -24,7 +24,7 @@ find_package(plutosvg 0.0.7 REQUIRED)
 find_package(ryml REQUIRED)
 find_package(FFMPEG 7.1 COMPONENTS avcodec avformat avutil swresample swscale REQUIRED)
 if (WIN32)
-	find_package(DirectX-Headers 1.618.1 REQUIRED)
+	find_package(DirectX-Headers 1.620.1 REQUIRED)
 endif()
 
 if(USE_VULKAN)
@@ -116,7 +116,7 @@ if(ENABLE_QT_UI)
 	find_package(KDDockWidgets-qt6 2.3.0 REQUIRED)
 endif()
 
-if(WIN32)
+if(WIN32 AND ARCH_X86)
 	add_subdirectory(3rdparty/rainterface EXCLUDE_FROM_ALL)
 endif()
 

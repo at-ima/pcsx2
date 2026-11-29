@@ -5,6 +5,7 @@
 #include "AutoUpdaterDialog.h"
 #include "CoverDownloadDialog.h"
 #include "DisplayWidget.h"
+#include "GameList/GameListModel.h"
 #include "GameList/GameListRefreshThread.h"
 #include "GameList/GameListWidget.h"
 #include "LogWindow.h"
@@ -112,6 +113,9 @@ static QString s_current_disc_path;
 static QString s_current_disc_serial;
 static quint32 s_current_disc_crc;
 static quint32 s_current_running_crc;
+
+static constexpr const char* CONTROLLER_TESTER_URL =
+	"https://github.com/PCSX2/tools/releases/download/tests%2Fpad/padtest_ps2.elf";
 
 static bool s_record_on_start = false;
 static QString s_path_to_recording_for_record_on_start;
@@ -238,6 +242,12 @@ void MainWindow::setupAdditionalUi()
 	m_game_list_widget->initialize();
 	m_ui.actionGridViewShowTitles->setChecked(m_game_list_widget->getShowGridCoverTitles());
 	m_ui.actionGridViewShowFullTitles->setChecked(m_game_list_widget->getShowGridFullCoverTitles());
+
+	const bool show_favorite_icons = Host::GetBaseBoolSettingValue("UI", "ShowFavoriteIcons", true);
+	const bool show_custom_settings_icons = Host::GetBaseBoolSettingValue("UI", "ShowCustomSettingsIcons", true);
+	m_ui.actionShowFavoriteIcons->setChecked(show_favorite_icons);
+	m_ui.actionShowCustomSettingsIcons->setChecked(show_custom_settings_icons);
+
 	m_ui.mainContainer->addWidget(m_game_list_widget);
 
 	rebuildToolbar();
@@ -557,6 +567,9 @@ void MainWindow::connectSignals()
 	connect(m_ui.actionCheckForUpdates, &QAction::triggered, this, [this]() { checkForUpdates(true, true); });
 	connect(m_ui.actionOpenDataDirectory, &QAction::triggered, this, &MainWindow::onToolsOpenDataDirectoryTriggered);
 	connect(m_ui.actionCoverDownloader, &QAction::triggered, this, &MainWindow::onToolsCoverDownloaderTriggered);
+	connect(m_ui.actionControllerTester, &QAction::triggered, this, &MainWindow::onToolsControllerTesterTriggered);
+	connect(m_ui.actionShowFavoriteIcons, &QAction::triggered, this, &MainWindow::onShowFavoriteIconsTriggered);
+	connect(m_ui.actionShowCustomSettingsIcons, &QAction::triggered, this, &MainWindow::onShowCustomSettingsIconsTriggered);
 	connect(m_ui.actionGridViewShowTitles, &QAction::triggered, m_game_list_widget, &GameListWidget::setShowCoverTitles);
 	connect(m_ui.actionGridViewShowFullTitles, &QAction::triggered, m_game_list_widget, &GameListWidget::setShowFullCoverTitles);
 	connect(m_ui.actionGridViewZoomIn, &QAction::triggered, m_game_list_widget, [this]() {
@@ -1152,6 +1165,7 @@ void MainWindow::updateEmulationActions(bool starting, bool running, bool stoppi
 	m_ui.actionToolbarStartBios->setDisabled(starting_or_running_or_stopping);
 	m_ui.actionStartFullscreenUI->setDisabled(starting_or_running_or_stopping);
 	m_ui.actionToolbarStartFullscreenUI->setDisabled(starting_or_running_or_stopping);
+	m_ui.actionControllerTester->setDisabled(starting_or_running_or_stopping);
 
 	m_ui.actionPowerOff->setEnabled(running);
 	m_ui.actionPowerOffWithoutSaving->setEnabled(running);
@@ -1537,6 +1551,19 @@ void MainWindow::refreshGameList(bool invalidate_cache, bool popup_on_error)
 	m_game_list_widget->refresh(invalidate_cache, popup_on_error);
 }
 
+void MainWindow::refreshGameListFavorite(const std::string& path)
+{
+	m_game_list_widget->getModel()->refreshDecorations(path);
+	if (MTGS::IsOpen())
+		Host::RunOnGSThread(&FullscreenUI::GameListFavoriteChanged);
+}
+
+void MainWindow::refreshGameSettingsIndicators(const std::string& path)
+{
+	m_game_list_widget->getModel()->refreshDecorations(path);
+	updateGameDependentActions();
+}
+
 void MainWindow::cancelGameListRefresh()
 {
 	m_game_list_widget->cancelRefresh();
@@ -1850,6 +1877,8 @@ void MainWindow::onGameListEntryContextMenuRequested(const QPoint& point)
 
 	if (entry.has_value())
 	{
+		const bool is_favorite = entry->is_favorite;
+
 		QAction* action = menu.addAction(tr("Properties..."));
 		action->setEnabled(!entry->serial.empty() || entry->type == GameList::EntryType::ELF);
 		if (action->isEnabled())
@@ -1875,6 +1904,11 @@ void MainWindow::onGameListEntryContextMenuRequested(const QPoint& point)
 
 		connect(menu.addAction(tr("Exclude From List")), &QAction::triggered,
 			[this, entry]() { getSettingsWindow()->getGameListSettingsWidget()->addExcludedPath(entry->path); });
+
+		action = menu.addAction(is_favorite ? tr("Remove from Favorites") : tr("Add to Favorites"));
+		connect(action, &QAction::triggered, this, [entry, is_favorite]() {
+			GameList::SaveFavoriteForPath(entry->path, !is_favorite);
+		});
 
 		const time_t entry_played_time = GameList::GetCachedPlayedTimeForSerial(entry->serial);
 		// Best two options given zero play time are to grey this out or to not show it at all.
@@ -1903,7 +1937,6 @@ void MainWindow::onGameListEntryContextMenuRequested(const QPoint& point)
 		{
 			action = menu.addAction(tr("Default Boot"));
 			connect(action, &QAction::triggered, [this, entry]() { startGameListEntry(*entry); });
-
 			// Make bold to indicate it's the default choice when double-clicking
 			if (!VMManager::HasSaveStateInSlot(entry->serial.c_str(), entry->crc, -1))
 				QtUtils::MarkActionAsDefault(action);
@@ -2035,6 +2068,15 @@ void MainWindow::onFullscreenUIStateChange(bool running)
 {
 	m_ui.actionStartFullscreenUI->setText(running ? tr("Stop Big Picture Mode") : tr("Start Big Picture &Mode"));
 	m_ui.actionToolbarStartFullscreenUI->setText(running ? tr("Exit Big Picture", "In Toolbar") : tr("Big Picture", "In Toolbar"));
+
+	const bool show_favorite_icons = Host::GetBaseBoolSettingValue("UI", "ShowFavoriteIcons", true);
+	const bool show_custom_settings_icons = Host::GetBaseBoolSettingValue("UI", "ShowCustomSettingsIcons", true);
+	const bool favorite_icons_changed = m_ui.actionShowFavoriteIcons->isChecked() != show_favorite_icons;
+	const bool custom_settings_icons_changed = m_ui.actionShowCustomSettingsIcons->isChecked() != show_custom_settings_icons;
+	m_ui.actionShowFavoriteIcons->setChecked(show_favorite_icons);
+	m_ui.actionShowCustomSettingsIcons->setChecked(show_custom_settings_icons);
+	if (favorite_icons_changed || custom_settings_icons_changed)
+		m_game_list_widget->getModel()->refresh();
 }
 
 void MainWindow::onViewToolbarActionToggled(bool checked)
@@ -2263,6 +2305,34 @@ void MainWindow::onToolsCoverDownloaderTriggered()
 	CoverDownloadDialog dlg(this);
 	connect(&dlg, &CoverDownloadDialog::coverRefreshRequested, m_game_list_widget, &GameListWidget::refreshGridCovers);
 	dlg.exec();
+}
+
+void MainWindow::onToolsControllerTesterTriggered()
+{
+	const std::string path = Path::Combine(EmuFolders::Cache, "padtest_ps2.elf");
+	if (!FileSystem::FileExists(path.c_str()) &&
+		!QtHost::DownloadFile(this, tr("Downloading Controller Tester"), CONTROLLER_TESTER_URL, path))
+	{
+		return;
+	}
+
+	startFile(QString::fromStdString(path));
+}
+
+void MainWindow::onShowFavoriteIconsTriggered(bool enabled)
+{
+	Host::SetBaseBoolSettingValue("UI", "ShowFavoriteIcons", enabled);
+	Host::CommitBaseSettingChanges();
+	m_game_list_widget->getModel()->refresh();
+	Host::RunOnGSThread([] { FullscreenUI::AppearanceSettingsChanged(); });
+}
+
+void MainWindow::onShowCustomSettingsIconsTriggered(bool enabled)
+{
+	Host::SetBaseBoolSettingValue("UI", "ShowCustomSettingsIcons", enabled);
+	Host::CommitBaseSettingChanges();
+	m_game_list_widget->getModel()->refresh();
+	Host::RunOnGSThread([] { FullscreenUI::AppearanceSettingsChanged(); });
 }
 
 #if !defined(__APPLE__)
@@ -2625,12 +2695,6 @@ void MainWindow::onGameChanged(const QString& title, const QString& elf_override
 void MainWindow::showEvent(QShowEvent* event)
 {
 	QMainWindow::showEvent(event);
-
-	// This is a bit silly, but for some reason resizing *before* the window is shown
-	// gives the incorrect sizes for columns, if you set the style before setting up
-	// the rest of the window... so, instead, let's just force it to be resized on show.
-	if (isShowingGameList())
-		m_game_list_widget->resizeTableViewColumnsToFit();
 
 #ifdef ENABLE_RAINTEGRATION
 	if (Achievements::IsUsingRAIntegration())
@@ -3182,7 +3246,6 @@ void MainWindow::destroyDisplayWidget(bool show_game_list)
 		if (show_game_list)
 		{
 			m_ui.mainContainer->setCurrentIndex(0);
-			m_game_list_widget->resizeTableViewColumnsToFit();
 		}
 	}
 
@@ -3326,7 +3389,7 @@ SettingsWindow* MainWindow::getSettingsWindow()
 		connect(m_settings_window->getInterfaceSettingsWidget(), &InterfaceSettingsWidget::backgroundChanged, m_game_list_widget, [this] { m_game_list_widget->setCustomBackground(); });
 		connect(m_settings_window->getInterfaceSettingsWidget(), &InterfaceSettingsWidget::preferEnglishGameListChanged, this, [] {
 			g_main_window->m_game_list_widget->refreshGridCovers();
-			Host::RunOnGSThread([] { FullscreenUI::PreferEnglishGameListChanged(); });
+			Host::RunOnGSThread([] { FullscreenUI::AppearanceSettingsChanged(); });
 		});
 	}
 

@@ -31,10 +31,14 @@
 #include <QtGui/QWheelEvent>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QFileDialog>
+#include <QtWidgets/QGraphicsDropShadowEffect>
+#include <QtWidgets/QGraphicsPixmapItem>
+#include <QtWidgets/QGraphicsScene>
 #include <QtWidgets/QHeaderView>
 #include <QtWidgets/QMenu>
 #include <QtWidgets/QScrollBar>
 #include <QtWidgets/QStyledItemDelegate>
+#include <QtWidgets/QToolButton>
 #include <QShortcut>
 
 static const char* SUPPORTED_FORMATS_STRING = QT_TRANSLATE_NOOP(GameListWidget,
@@ -94,15 +98,26 @@ public:
 		m_filter_name = name;
 		endFilterChange(Direction::Rows);
 	}
+	void setFilterFavoritesOnly(bool enabled)
+	{
+		beginFilterChange();
+		m_filter_favorites_only = enabled;
+		endFilterChange(Direction::Rows);
+	}
 
 	bool filterAcceptsRow(int source_row, const QModelIndex& source_parent) const override
 	{
 		if (m_filter_type != GameList::EntryType::Count ||
 			m_filter_region != GameList::Region::Count ||
-			!m_filter_name.isEmpty())
+			!m_filter_name.isEmpty() ||
+			m_filter_favorites_only)
 		{
 			const auto lock = GameList::GetLock();
 			const GameList::Entry* entry = GameList::GetEntryByIndex(source_row);
+			if (!entry)
+				return false;
+			if (m_filter_favorites_only && !entry->is_favorite)
+				return false;
 			if (m_filter_type != GameList::EntryType::Count && entry->type != m_filter_type)
 				return false;
 			if (m_filter_region != GameList::Region::Count && entry->region != m_filter_region)
@@ -120,6 +135,11 @@ public:
 
 	bool lessThan(const QModelIndex& source_left, const QModelIndex& source_right) const override
 	{
+		const bool left_favorite = source_left.data(GameListModel::FavoriteRole).toBool();
+		const bool right_favorite = source_right.data(GameListModel::FavoriteRole).toBool();
+		if (left_favorite != right_favorite)
+			return (sortOrder() == Qt::AscendingOrder) ? left_favorite : !left_favorite;
+
 		return m_model->lessThan(source_left, source_right, source_left.column());
 	}
 
@@ -128,6 +148,7 @@ private:
 	GameList::EntryType m_filter_type = GameList::EntryType::Count;
 	GameList::Region m_filter_region = GameList::Region::Count;
 	QString m_filter_name;
+	bool m_filter_favorites_only = false;
 };
 
 namespace
@@ -226,6 +247,95 @@ namespace
 			painter->restore();
 		}
 	};
+
+	class CoverDecorationsDelegate final : public QStyledItemDelegate
+	{
+		QPixmap createShadowedDecor(const QPixmap& src, float radius_scale, float offset_scale) const
+		{
+			const double dpr = src.devicePixelRatio();
+			const double radius = src.width() * radius_scale;
+			const double offset = src.width() / dpr * offset_scale;
+			const QSize new_size(
+				(src.width() / dpr + 2 * radius + offset) * dpr,
+				(src.height() / dpr + 2 * radius + offset) * dpr);
+
+			QGraphicsScene scene;
+			QGraphicsPixmapItem* item = scene.addPixmap(src);
+			QGraphicsDropShadowEffect shadow;
+			shadow.setBlurRadius(radius);
+			shadow.setOffset(offset);
+			shadow.setColor(Qt::black);
+			item->setGraphicsEffect(&shadow);
+
+			QPixmap new_pixmap(new_size);
+			new_pixmap.setDevicePixelRatio(dpr);
+			new_pixmap.fill(Qt::transparent);
+
+			QPainter painter(&new_pixmap);
+			scene.render(&painter, QRectF(0, 0, new_size.width(), new_size.height()),
+				QRectF(0, 0, new_size.width(), new_size.height()));
+			painter.end();
+
+			return new_pixmap;
+		}
+
+	public:
+		using QStyledItemDelegate::QStyledItemDelegate;
+
+		void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override
+		{
+			QStyledItemDelegate::paint(painter, option, index);
+			const bool favorite = index.data(GameListModel::FavoriteIconRole).toBool();
+			const bool custom_settings = index.data(GameListModel::CustomSettingsIconRole).toBool();
+			if (!favorite && !custom_settings)
+				return;
+
+			QStyleOptionViewItem view_option(option);
+			initStyleOption(&view_option, index);
+			const QStyle* style = option.widget ? option.widget->style() : QApplication::style();
+			const QRect decoration_rect = style->subElementRect(QStyle::SE_ItemViewItemDecoration, &view_option, option.widget);
+			const QPixmap cover = qvariant_cast<QPixmap>(index.data(Qt::DecorationRole));
+			if (cover.isNull() || decoration_rect.isEmpty())
+				return;
+
+			const QRect cover_rect = QStyle::alignedRect(option.direction, option.decorationAlignment,
+				cover.deviceIndependentSize().toSize(), decoration_rect);
+			const int icon_size = std::clamp(qRound(static_cast<qreal>(cover_rect.width()) * 0.12), 9, 42);
+			const int margin = std::max(3, icon_size / 3);
+			painter->save();
+			if (favorite)
+			{
+				const QRect star_rect(cover_rect.right() - icon_size - margin, cover_rect.top() + margin, icon_size, icon_size);
+				QPixmap star_shadowed;
+				const QString favorite_key = QString::fromStdString(
+					fmt::format("CoverDecor-star-{}-{}", icon_size, option.widget ? option.widget->devicePixelRatio() : 1.0));
+				if (!QPixmapCache::find(favorite_key, &star_shadowed))
+				{
+					static const QIcon star_icon(QStringLiteral("%1/icons/star.svg").arg(QtHost::GetResourcesBasePath()));
+					const QPixmap star_pixmap = star_icon.pixmap(QSize(icon_size, icon_size), option.widget ? option.widget->devicePixelRatio() : 1.0);
+					star_shadowed = createShadowedDecor(star_pixmap, 0.3f, 0.15f);
+					QPixmapCache::insert(favorite_key, star_shadowed);
+				}
+				painter->drawPixmap(star_rect.topLeft(), star_shadowed);
+			}
+			if (custom_settings)
+			{
+				const QRect gear_rect(cover_rect.left() + margin, cover_rect.top() + margin, icon_size, icon_size);
+				QPixmap gear_shadowed;
+				const QString custom_settings_key = QString::fromStdString(
+					fmt::format("CoverDecor-gear-{}-{}", icon_size, option.widget ? option.widget->devicePixelRatio() : 1.0));
+				if (!QPixmapCache::find(custom_settings_key, &gear_shadowed))
+				{
+					static const QIcon gear_icon(QStringLiteral("%1/icons/gear.svg").arg(QtHost::GetResourcesBasePath()));
+					const QPixmap gear_pixmap = gear_icon.pixmap(QSize(icon_size, icon_size), option.widget ? option.widget->devicePixelRatio() : 1.0);
+					gear_shadowed = createShadowedDecor(gear_pixmap, 0.3f, 0.15f);
+					QPixmapCache::insert(custom_settings_key, gear_shadowed);
+				}
+				painter->drawPixmap(gear_rect.topLeft(), gear_shadowed);
+			}
+			painter->restore();
+		}
+	};
 } // namespace
 
 GameListWidget::GameListWidget(QWidget* parent /* = nullptr */)
@@ -280,6 +390,22 @@ void GameListWidget::initialize()
 		m_sort_model->setFilterName(text);
 	});
 
+	const bool favorites_only = Host::GetBaseBoolSettingValue("GameList", "FavoritesOnly", false);
+	QToolButton* filter_favorites = new QToolButton(this);
+	filter_favorites->setCheckable(true);
+	filter_favorites->setAutoRaise(true);
+	filter_favorites->setToolTip(tr("Show Favorites Only"));
+	filter_favorites->setIcon(QIcon(QStringLiteral("%1/icons/star.svg").arg(QtHost::GetResourcesBasePath())));
+	filter_favorites->setChecked(favorites_only);
+	m_sort_model->setFilterFavoritesOnly(favorites_only);
+	m_ui.horizontalLayout_2->insertWidget(0, filter_favorites);
+
+	connect(filter_favorites, &QToolButton::toggled, this, [this](bool checked) {
+		m_sort_model->setFilterFavoritesOnly(checked);
+		Host::SetBaseBoolSettingValue("GameList", "FavoritesOnly", checked);
+		Host::CommitBaseSettingChanges();
+	});
+
 	connect(new QShortcut(QKeySequence::Find, this), &QShortcut::activated, [this]() {
 		m_ui.searchText->setFocus();
 	});
@@ -328,19 +454,22 @@ void GameListWidget::initialize()
 		applyTableHeaderDefaults();
 	}
 
+	// Set after the header state is loaded, because restoreState() carries the resize modes with it.
+	m_table_view->horizontalHeader()->setSectionResizeMode(GameListModel::Column_Title, QHeaderView::Stretch);
+	m_table_view->horizontalHeader()->setSectionResizeMode(GameListModel::Column_FileTitle, QHeaderView::Stretch);
+
 	// After header state load to account for user-specified sort.
 	m_table_view->setSortingEnabled(true);
 
-	// Safety Fallback: Ensure the header is actually visible and
-	// force it to stretch correctly on the first launch. This is an edgecase in case it already broke for some people or broke on older versions
+	// Safety Fallback: Ensure the header is actually visible. This is an edgecase in case it already broke for some people or broke on older versions
 	m_table_view->horizontalHeader()->show();
-	resizeTableViewColumnsToFit();
 
 	m_ui.stack->insertWidget(0, m_table_view);
 
 	m_list_view = new GameListGridListView(m_ui.stack);
 	m_list_view->setModel(m_sort_model);
 	m_list_view->setModelColumn(GameListModel::Column_Cover);
+	m_list_view->setItemDelegate(new CoverDecorationsDelegate(m_list_view));
 	m_list_view->setSelectionMode(QAbstractItemView::SingleSelection);
 	m_list_view->setViewMode(QListView::IconMode);
 	m_list_view->setResizeMode(QListView::Adjust);
@@ -379,7 +508,6 @@ void GameListWidget::initialize()
 	setFocusProxy(m_ui.stack->currentWidget());
 
 	updateToolbar();
-	resizeTableViewColumnsToFit();
 	setCustomBackground();
 }
 
@@ -634,7 +762,7 @@ void GameListWidget::onTableViewItemActivated(const QModelIndex& index)
 
 void GameListWidget::onTableViewContextMenuRequested(const QPoint& point)
 {
-	emit entryContextMenuRequested(m_table_view->mapToGlobal(point));
+	emit entryContextMenuRequested(m_table_view->viewport()->mapToGlobal(point));
 }
 
 void GameListWidget::onListViewItemActivated(const QModelIndex& index)
@@ -648,7 +776,7 @@ void GameListWidget::onListViewItemActivated(const QModelIndex& index)
 
 void GameListWidget::onListViewContextMenuRequested(const QPoint& point)
 {
-	emit entryContextMenuRequested(m_list_view->mapToGlobal(point));
+	emit entryContextMenuRequested(m_list_view->viewport()->mapToGlobal(point));
 }
 
 void GameListWidget::onTableViewHeaderContextMenuRequested(const QPoint& point)
@@ -748,7 +876,6 @@ void GameListWidget::showGameList()
 
 	m_ui.stack->setCurrentIndex(0);
 	setFocusProxy(m_ui.stack->currentWidget());
-	resizeTableViewColumnsToFit();
 	updateToolbar();
 	emit layoutChange();
 }
@@ -845,7 +972,6 @@ void GameListWidget::hideEvent(QHideEvent* event)
 void GameListWidget::resizeEvent(QResizeEvent* event)
 {
 	QWidget::resizeEvent(event);
-	resizeTableViewColumnsToFit();
 	m_model->updateCacheSize(width(), height());
 	processBackgroundFrames();
 }
@@ -877,27 +1003,6 @@ bool GameListWidget::eventFilter(QObject* watched, QEvent* event)
 	}
 
 	return QWidget::eventFilter(watched, event);
-}
-
-void GameListWidget::resizeTableViewColumnsToFit()
-{
-	const auto column_width = [this](int column) {
-		return (DEFAULT_COLUMN_WIDTHS[column] < 0) ? DEFAULT_COLUMN_WIDTHS[column] :
-		                                             m_table_view->columnWidth(column);
-	};
-
-	QtUtils::ResizeColumnsForTableView(m_table_view, {
-														 column_width(GameListModel::Column_Type),
-														 column_width(GameListModel::Column_Serial),
-														 column_width(GameListModel::Column_Title),
-														 column_width(GameListModel::Column_FileTitle),
-														 column_width(GameListModel::Column_CRC),
-														 column_width(GameListModel::Column_TimePlayed),
-														 column_width(GameListModel::Column_LastPlayed),
-														 column_width(GameListModel::Column_Size),
-														 column_width(GameListModel::Column_Region),
-														 column_width(GameListModel::Column_Compatibility),
-													 });
 }
 
 void GameListWidget::loadTableHeaderState()
@@ -1015,9 +1120,6 @@ void GameListWidget::resetTableHeaderToDefault()
 
 	Host::SetBaseStringSettingValue("GameListTableView", "HeaderState", header->saveState().toBase64());
 	Host::CommitBaseSettingChanges();
-
-	// This makes the columns expand to fill the window right now.
-	resizeTableViewColumnsToFit();
 }
 
 void GameListWidget::saveSortSettings(const int column, const Qt::SortOrder sort_order)

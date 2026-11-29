@@ -78,22 +78,22 @@ struct PipelineSelectorMTL
 	u8 pad[3];
 	PipelineSelectorMTL()
 	{
-		memset(this, 0, sizeof(*this));
+		memset(static_cast<void*>(this), 0, sizeof(*this));
 	}
 	PipelineSelectorMTL(GSHWDrawConfig::VSSelector vs, GSHWDrawConfig::PSSelector ps, PipelineSelectorExtrasMTL extras)
 	{
-		memset(this, 0, sizeof(*this));
+		memset(static_cast<void*>(this), 0, sizeof(*this));
 		this->vs = vs;
 		this->ps = ps;
 		this->extras = extras;
 	}
 	PipelineSelectorMTL(const PipelineSelectorMTL& other)
 	{
-		memcpy(this, &other, sizeof(other));
+		memcpy(static_cast<void*>(this), &other, sizeof(other));
 	}
 	PipelineSelectorMTL& operator=(const PipelineSelectorMTL& other)
 	{
-		memcpy(this, &other, sizeof(other));
+		memcpy(static_cast<void*>(this), &other, sizeof(other));
 		return *this;
 	}
 	bool operator==(const PipelineSelectorMTL& other) const
@@ -249,7 +249,7 @@ public:
 	MRCOwned<id<MTLFence>> m_spin_fence;
 
 	// Functions and Pipeline States
-	MRCOwned<id<MTLComputePipelineState>> m_cas_pipeline[2];
+	MRCOwned<id<MTLRenderPipelineState>> m_cas_pipeline[2];
 	std::vector<MRCOwned<id<MTLRenderPipelineState>>> m_convert_pipeline;
 	MRCOwned<id<MTLRenderPipelineState>> m_present_pipeline[static_cast<int>(PresentShader::Count)];
 	MRCOwned<id<MTLRenderPipelineState>> m_merge_pipeline[4];

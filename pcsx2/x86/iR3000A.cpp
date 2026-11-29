@@ -360,7 +360,7 @@ void _psxDeleteReg(int reg, int flush)
 	_deletePSXtoX86reg(reg, flush ? DELETE_REG_FREE : DELETE_REG_FREE_NO_WRITEBACK);
 }
 
-void _psxMoveGPRtoR(const xRegister32& to, int fromgpr)
+void _psxMoveGPRtoR(const xRegister32& to, int fromgpr, bool allow_preload)
 {
 	if (PSX_IS_CONST1(fromgpr))
 	{
@@ -368,7 +368,16 @@ void _psxMoveGPRtoR(const xRegister32& to, int fromgpr)
 	}
 	else
 	{
-		const int reg = EEINST_USEDTEST(fromgpr) ? _allocX86reg(X86TYPE_PSX, fromgpr, MODE_READ) : _checkX86reg(X86TYPE_PSX, fromgpr, MODE_READ);
+		int reg = _checkX86reg(X86TYPE_PSX, fromgpr, MODE_READ);
+
+		if (allow_preload && reg < 0)
+		{
+			if (EEINST_USEDTEST(fromgpr))
+			{
+				reg = _allocX86reg(X86TYPE_PSX, fromgpr, MODE_READ);
+			}
+		}
+
 		if (reg >= 0)
 			xMOV(to, xRegister32(reg));
 		else
@@ -1368,9 +1377,7 @@ static bool psxDynarecCheckBreakpoint()
 static bool psxDynarecMemcheck(size_t i)
 {
 	const u32 pc = psxRegs.pc;
-	const u32 op = iopMemRead32(pc);
-	const R5900::OPCODE& opcode = R5900::GetInstruction(op);
-	auto mc = CBreakPoints::GetMemChecks(BREAKPOINT_IOP)[i];
+	const auto mc = CBreakPoints::GetMemChecks(BREAKPOINT_IOP)[i];
 
 	if (CBreakPoints::CheckSkipFirst(BREAKPOINT_IOP, pc) == pc)
 	{
@@ -1399,7 +1406,7 @@ static void psxRecMemcheck(u32 op, u32 bits, bool store)
 	_psxFlushCall(FLUSH_EVERYTHING | FLUSH_PC);
 
 	// compute accessed address
-	_psxMoveGPRtoR(ecx, (op >> 21) & 0x1F);
+	_psxMoveGPRtoR(ecx, (op >> 21) & 0x1F, false);
 	if ((s16)op != 0)
 		xADD(ecx, (s16)op);
 
@@ -1409,7 +1416,7 @@ static void psxRecMemcheck(u32 op, u32 bits, bool store)
 	// ecx = access address
 	// edx = access address+size
 
-	auto checks = CBreakPoints::GetMemChecks(BREAKPOINT_IOP);
+	const auto checks = CBreakPoints::GetMemChecks(BREAKPOINT_IOP);
 	for (size_t i = 0; i < checks.size(); i++)
 	{
 		if (checks[i].result == 0)
