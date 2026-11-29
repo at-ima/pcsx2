@@ -1586,21 +1586,18 @@ namespace
 			a.Umov(w0, v4.V4S(), 0);
 			a.Ldr(w1, Field(offsetof(VURegs, statusflag)));
 			a.And(w1, w1, DivScratchMask());
-			// "pl" (N==0) matches a plain "ft < 0.0" comparison, including the
-			// false-for-NaN case; "lt"/"ge" treat unordered operands as taken.
-			a.Fcmp(s3, 0.0);
-			Label not_negative;
-			a.B(pl, &not_negative);
-			a.Orr(w1, w1, 0x10); // I flag
-			a.Bind(&not_negative);
+			// I flag from ft's sign bit, so -0 sets it too (vuDouble keeps the sign).
+			a.Fmov(w3, s3);
+			a.Lsr(w3, w3, 31);
+			a.Orr(w1, w1, Operand(w3, LSL, 4));
 			EmitFDIVFinish(a, 7);
 			return;
 		}
 		if (op == Lower::Rsqrt)
 		{
-			// Mirrors _vuRSQRT: q = fs / sqrt(fabs(ft)), with ft == 0 branching
-			// into a deeper zero-handling case than DIV's, needs proper testing
-			// against every sign/zero/denormal/non-finite combination.
+			// Mirrors _vuRSQRT: q = fs / sqrt(fabs(ft)); I is set for a negative ft
+			// (sign bit) and for 0/0, D for x/0, and ft == 0 gives fs's sign with
+			// max float. Needs proper testing against every sign/zero/denormal case.
 			EmitFDIVStall(a);
 			const u32 fsf = (code >> 21) & 3, ftf = (code >> 23) & 3;
 			LoadVector(a, cache, q0, fs);
@@ -1611,6 +1608,10 @@ namespace
 			ClampInput(a, v3); // ft, after vuDouble
 			a.Umov(w2, v2.V4S(), 0);
 			a.Umov(w3, v3.V4S(), 0);
+			a.Ldr(w1, Field(offsetof(VURegs, statusflag)));
+			a.And(w1, w1, DivScratchMask());
+			a.Lsr(w4, w3, 31);
+			a.Orr(w1, w1, Operand(w4, LSL, 4)); // I flag for a negative ft
 			Label ft_zero, have_result;
 			a.Fcmp(s3, 0.0);
 			a.B(eq, &ft_zero);
@@ -1620,30 +1621,18 @@ namespace
 			a.Dup(v4.V4S(), v4.V4S(), 0);
 			ClampInput(a, v4); // result, after vuDouble
 			a.Umov(w0, v4.V4S(), 0);
-			a.Ldr(w1, Field(offsetof(VURegs, statusflag)));
-			a.And(w1, w1, DivScratchMask());
-			// See the SQRT case: "pl" is the correct false-for-NaN "ft < 0.0" test.
-			a.Fcmp(s3, 0.0);
-			a.B(pl, &have_result);
-			a.Orr(w1, w1, 0x10); // I flag
 			a.B(&have_result);
 			a.Bind(&ft_zero);
 			{
-				a.Ldr(w1, Field(offsetof(VURegs, statusflag)));
-				a.And(w1, w1, DivScratchMask());
-				a.Orr(w1, w1, 0x20); // D flag, always: division by zero
-				a.Eor(w0, w2, w3);
-				a.And(w0, w0, 0x80000000);
-				Label fs_zero;
+				// 0/0 sets I, x/0 sets D.
 				a.Fcmp(s2, 0.0);
-				a.B(eq, &fs_zero);
-				// fs != 0: signed max float, matching the sign of fs over ft's zero.
+				a.Mov(w4, 0x20);
+				a.Mov(w5, 0x10);
+				a.Csel(w4, w5, w4, eq);
+				a.Orr(w1, w1, w4);
+				a.And(w0, w2, 0x80000000);
 				a.Mov(w4, 0x7f7fffff);
 				a.Orr(w0, w0, w4);
-				a.B(&have_result);
-				a.Bind(&fs_zero);
-				// fs == 0 too: signed zero, and I joins D (both flags set).
-				a.Orr(w1, w1, 0x10);
 			}
 			a.Bind(&have_result);
 			EmitFDIVFinish(a, 13);

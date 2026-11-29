@@ -323,7 +323,7 @@ namespace
 
 	MemOperand FCR31()
 	{
-		return MemOperand(x0, offsetof(cpuRegistersPack, fpuRegs) + offsetof(fpuRegisters, fprc) + 31 * sizeof(u32));
+		return MemOperand(x0, offsetof(cpuRegistersPack, fpuRegs) + offsetof(fpuRegisters, fcr31));
 	}
 
 	constexpr u32 FPUflagC = 0x00800000;
@@ -1220,6 +1220,14 @@ namespace
 				a.And(w10, w10, 0x7fffff);
 				a.Orr(w10, w10, 0x3f800000);
 			}
+			else if (fs == REG_STATUS_FLAG)
+			{
+				// Like CTC2() (VU0.cpp): only the sticky flags are written.
+				a.Ldr(w11, MemOperand(x9, VI(fs)));
+				a.And(w11, w11, 0x3f);
+				a.And(w10, w10, 0xfc0);
+				a.Orr(w10, w10, w11);
+			}
 			else if (fs == REG_CLIP_FLAG)
 				a.Str(w10, MemOperand(x9, offsetof(VURegs, clipflag)));
 			a.Str(w10, MemOperand(x9, VI(fs)));
@@ -1287,10 +1295,17 @@ namespace
 		{
 			if (!ft)
 				return;
-			if (fs == 31)
-				a.Ldrsw(x9, FCR31());
+			// Mirrors the interpreter's CFC1() (FPU.cpp): fs >= 16 reads FCR31 with the fixed bits, the rest the revision.
+			if (fs >= 16)
+			{
+				a.Ldr(w9, FCR31());
+				a.And(w9, w9, 0x0083c078);
+				a.Orr(w9, w9, 0x01000001);
+			}
 			else
-				a.Mov(x9, fs == 0 ? 0x2E00 : 0);
+			{
+				a.Mov(x9, FPU_REVISION);
+			}
 			a.Str(x9, GPRWrite(ft));
 			return;
 		}
@@ -1423,12 +1438,13 @@ namespace
 				a.Ldr(w10, FPR(ft));
 				a.Ldr(w12, FCR31());
 				a.Bic(w12, w12, FPUflagI | FPUflagD);
-				a.Tst(w10, 0x7f800000);
-				a.B(eq, &zero);
+				// Like SQRT_S() (FPU.cpp): a negative ft (sign bit, -0 included) sets I, and +/-0 gives +0.
 				a.Tbz(w10, 31, &positive);
 				a.Orr(w12, w12, FPUflagI | FPUflagSI);
 				a.Bind(&positive);
 				a.Str(w12, FCR31());
+				a.Tst(w10, 0x7f800000);
+				a.B(eq, &zero);
 				a.And(w10, w10, 0x7fffffff);
 				EmitFpuClampOperand(a, w10);
 				a.Fmov(s0, w10);
@@ -1436,8 +1452,7 @@ namespace
 				a.Fmov(w9, s0);
 				a.B(&done);
 				a.Bind(&zero);
-				a.Str(w12, FCR31());
-				a.And(w9, w10, 0x80000000);
+				a.Mov(w9, 0);
 				a.Bind(&done);
 				a.Str(w9, FPR(fd));
 				return;

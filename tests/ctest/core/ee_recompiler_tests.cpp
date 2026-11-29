@@ -1702,7 +1702,7 @@ TEST_F(EERecompilerTest, COP1RegisterTransfersMatchInterpreter)
 				SCOPED_TRACE(testing::Message() << "rs=" << rs << " fs=" << fs << " seed=" << seed);
 				Init(seed);
 				InitFPU(seed);
-				fpuRegs.fprc[31] = 0x0083c078 ^ seed; // arbitrary FCR31 content for CFC1 coverage
+				fpuRegs.fcr31 = 0x0083c078 ^ seed; // arbitrary FCR31 content for CFC1 coverage
 				program[0] = (17u << 26) | (rs << 21) | (rt << 16) | (fs << 11);
 				CompareWithFPU(1);
 				if (HasFailure())
@@ -1781,7 +1781,7 @@ TEST_F(EERecompilerTest, COP1BranchFollowsCompareResult)
 			std::swap(cpuRegs, cpu_copy);
 			std::swap(fpuRegs, fpu_copy);
 			opcode.interpret();
-			const bool c = (fpuRegs.fprc[31] & 0x00800000) != 0;
+			const bool c = (fpuRegs.fcr31 & 0x00800000) != 0;
 			std::swap(cpuRegs, cpu_copy);
 			std::swap(fpuRegs, fpu_copy);
 
@@ -2063,7 +2063,7 @@ TEST_F(EERecompilerTest, COP1DivideAccumulateAndMinMaxMatchInterpreter)
 			Init(seed);
 			InitFPU(seed);
 			fpuRegs.ACC.UL = seed < 64 ? accumulators[seed % std::size(accumulators)] : fpuRegs.fpr[(seed + 7) % 32].UL;
-			fpuRegs.fprc[31] = 0x0003c078 ^ (seed << 3);
+			fpuRegs.fcr31 = 0x0003c078 ^ (seed << 3);
 			program[0] = (17u << 26) | (16u << 21) | (ft << 16) | (fs << 11) | (fd << 6) | function;
 			CompareWithFPU(1);
 			if (HasFailure())
